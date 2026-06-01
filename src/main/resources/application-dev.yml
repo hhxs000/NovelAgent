@@ -1,0 +1,110 @@
+# ==================================================
+# 开发环境配置（连接远程服务器）
+# ==================================================
+# 使用方式: mvn spring-boot:run -Dspring-boot.run.profiles=dev
+
+spring:
+  # ========================
+  # 数据源配置 (PostgreSQL)
+  # ========================
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:192.168.1.100}:${POSTGRES_PORT:5432}/${POSTGRES_DB:novelAgent}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      minimum-idle: 5
+      maximum-pool-size: 20
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      connection-timeout: 30000
+
+  # ========================
+  # Redis 配置
+  # ========================
+  data:
+    redis:
+      host: ${REDIS_HOST:192.168.1.100}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: 0
+      timeout: 10000
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+          max-wait: -1ms
+
+  # ========================
+  # Spring AI 配置
+  # ========================
+  ai:
+    openai:
+      # 聊天模型配置（DeepSeek）
+      chat:
+        api-key: ${AI_CHAT_API_KEY:sk-xxx}
+        base-url: ${AI_CHAT_BASE_URL:https://api.deepseek.com}
+        model: ${AI_CHAT_MODEL:deepseek-v4-flash}
+        temperature: ${AI_CHAT_TEMPERATURE:0.9}
+      # 嵌入模型配置（阿里云通义千问）
+      embedding:
+        api-key: ${AI_EMBEDDING_API_KEY:sk-xxx}
+        base-url: ${AI_EMBEDDING_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+        model: ${AI_EMBEDDING_MODEL:text-embedding-v4}
+        dimensions: ${AI_EMBEDDING_DIMENSIONS:1024}
+
+  # ========================
+  # PgVector 向量数据库配置
+  # ========================
+  datasource-pgvector:
+    url: jdbc:postgresql://${POSTGRES_HOST:192.168.1.100}:${POSTGRES_PORT:5432}/${POSTGRES_DB:novelAgent}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:postgres}
+
+# ========================
+# MyBatis Plus 配置
+# ========================
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  type-aliases-package: com.hhxs.novelagent.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    # 开发环境使用 SLF4J 日志
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+    cache-enabled: true
+  global-config:
+    db-config:
+      id-type: ASSIGN_ID
+#      logic-delete-field: deleted
+#      logic-delete-value: 1
+#      logic-not-delete-value: 0
+
+# ========================
+# Redisson 配置
+# ========================
+redisson:
+  single-server-config:
+    address: redis://${REDIS_HOST:192.168.1.100}:${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    database: 0
+
+# ========================
+# RustFS 对象存储配置
+# ========================
+storage:
+  endpoint: ${APP_STORAGE_ENDPOINT:http://192.168.1.100:9000}
+  access-key: ${APP_STORAGE_ACCESS_KEY:rustfsadmin}
+  secret-key: ${APP_STORAGE_SECRET_KEY:rustfsadmin}
+  bucket: ${APP_STORAGE_BUCKET:novel-agent}
+  region: ${APP_STORAGE_REGION:us-east-1}
+
+# ========================
+# 日志配置
+# ========================
+logging:
+  level:
+    root: INFO
+    com.hhxs.novelagent: INFO
+    com.baomidou.mybatisplus: DEBUG
+    org.mybatis.logging: DEBUG

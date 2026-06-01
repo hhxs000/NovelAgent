@@ -1,0 +1,77 @@
+# ==================================================
+# NovelAgent 本地开发环境 Docker Compose 配置
+# ==================================================
+# 使用方式:
+#   启动: docker compose -f docker-compose.local.yml up -d
+#   停止: docker compose -f docker-compose.local.yml down
+#   查看日志: docker compose -f docker-compose.local.yml logs -f
+
+services:
+  # ========================
+  # PostgreSQL + pgvector 向量数据库
+  # ========================
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: novel-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-novel_agent}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # 初始化脚本（创建扩展等）
+      - ./PGSQL/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================
+  # Redis 缓存
+  # ========================
+  redis:
+    image: redis:7-alpine
+    container_name: novel-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================
+  # RustFS S3 兼容存储（可选）
+  # ========================
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: novel-rustfs
+    restart: unless-stopped
+    ports:
+      - "${RUSTFS_PORT:-9000}:9000"
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 3 sh -c 'cat < /dev/null > /dev/tcp/localhost/9000' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+
+# ========================
+# 数据卷
+# ========================
+volumes:
+  postgres_data:
+  redis_data:
+  rustfs_data:

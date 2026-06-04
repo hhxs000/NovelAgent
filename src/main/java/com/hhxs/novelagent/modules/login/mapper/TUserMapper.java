@@ -1,7 +1,8 @@
-package com.hhxs.novelagent.mapper;
+package com.hhxs.novelagent.modules.login.mapper;
 
-import com.hhxs.novelagent.entity.po.TUser;
+import com.hhxs.novelagent.modules.login.entity.po.TUser;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import org.apache.ibatis.annotations.Mapper;
 
 /**
  * <p>
@@ -11,6 +12,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
  * @author HHXS
  * @since 2026-06-01
  */
+@Mapper
 public interface TUserMapper extends BaseMapper<TUser> {
 
 }

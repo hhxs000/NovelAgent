@@ -19,6 +19,17 @@ spring:
       - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
 
   # ========================
+  # Spring AI PgVectorStore 配置（VectorStore bean 自动装配）
+  # ========================
+  ai:
+    vectorstore:
+      pgvector:
+        # 应用启动时自动创建 vector_store 表
+        initialize-schema: true
+        # 向量维度（需与 embedding 模型一致：text-embedding-v4 = 1024）
+        dimensions: 1024
+
+  # ========================
   # Servlet 配置
   # ========================
   servlet:
@@ -27,7 +38,7 @@ spring:
       force: true
     multipart:
       enabled: true
-      max-file-size: 10MB
+      max-file-size: 5MB
       max-request-size: 50MB
   threads:
     virtual:
@@ -39,8 +50,8 @@ spring:
 server:
   port: ${SERVER_PORT:8082}
   tomcat:
-    max-http-form-post-size: 10MB
-    max-swallow-size: 10MB
+    max-http-form-post-size: 5MB
+    max-swallow-size: 5MB
 
 # ========================
 # SpringDoc OpenAPI (Swagger) 配置
@@ -64,3 +75,47 @@ logging:
     file: UTF-8
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+
+############## Sa-Token 配置 (文档: https://sa-token.cc) ##############
+sa-token:
+  # Token 名称（同时也是 Cookie 名称）
+  token-name: Authorization
+  # Token 有效期（秒），默认30天
+  timeout: 2592000
+  # Token 最低活跃频率（秒），超过此时间无操作则 Token 过期
+  active-timeout: 7200
+  # ============ 同端互斥登录配置 ============
+  # 是否允许同一账号多地同时登录（false = 开启互斥登录）
+  is-concurrent: false
+  # 在多人登录同一账号时，是否共用一个 Token（false = 每次登录生成新 Token）
+  is-share: false
+  # 当用户被踢下线时，是否指定被踢原因（true = 可获取被踢原因）
+  is-be-replaced: true
+  # ============ Token 配置 ============
+  # Token 风格：uuid
+  token-style: uuid
+  # 是否输出操作日志
+  is-log: true
+
+  # ============ Sa-Token 配置 ============
+
+# ========================
+# 文档解析配置（由 TikaProperties 配置类读取）
+# ========================
+app:
+  tika:
+    # 单个文件最大大小（5MB），超过此大小直接拒绝解析
+    max-file-size: 5242880
+    # 允许的文件扩展名白名单
+    allow-extensions:
+      - pdf
+      - docx
+      - txt
+      - md
+    # 允许的 MIME 类型白名单（用于防止扩展名伪造）
+    allow-file-types:
+      - application/pdf
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - text/plain
+      - text/markdown
+      - text/x-markdown

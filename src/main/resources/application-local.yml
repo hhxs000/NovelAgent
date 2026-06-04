@@ -70,6 +70,8 @@ mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
   # 类型别名包
   type-aliases-package: com.hhxs.novelagent.entity
+  # 枚举类型处理器包（自动为所有 BaseEnum 实现类匹配类型转换）
+  type-handlers-package: com.hhxs.novelagent.common.handler
   configuration:
     # 驼峰命名转换
     map-underscore-to-camel-case: true
@@ -114,3 +116,4 @@ logging:
     com.hhxs.novelagent: DEBUG
     com.baomidou.mybatisplus: DEBUG
     org.mybatis.logging: DEBUG
+

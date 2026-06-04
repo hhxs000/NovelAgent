@@ -208,6 +208,8 @@ RAG (Retrieval-Augmented Generation) 是一种结合检索和生成的 AI 技术
 
 ### 7. 通用设定表 (t_general_setting)
 
+通用设定是用户创建的可复用设定模板，可被多个小说引用。
+
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
 | id | BIGSERIAL | 设定ID |
@@ -215,9 +217,15 @@ RAG (Retrieval-Augmented Generation) 是一种结合检索和生成的 AI 技术
 | name | VARCHAR(100) | 设定名称 |
 | description | TEXT | 设定描述 |
 | content_summary | VARCHAR(500) | 内容摘要 |
-| content_path | VARCHAR(500) | RustFS路径 |
-| content_hash | VARCHAR(64) | 内容哈希 |
-| content_size | BIGINT | 内容大小 |
+| content_path | VARCHAR(500) | 内容文件路径（RustFS） |
+| content_hash | VARCHAR(64) | 内容哈希（用于变更检测） |
+| content_size | BIGINT | 内容大小（字节） |
+| **vector_status** | **SMALLINT** | **向量化状态：0-未处理，1-处理中，2-已完成，3-失败** |
+| **vector_chunk_count** | **INT** | **向量块数量** |
+| **last_vector_time** | **TIMESTAMP** | **最后向量化时间** |
+| status | SMALLINT | 状态：1-启用，0-禁用 |
+| created_at | TIMESTAMP | 创建时间 |
+| updated_at | TIMESTAMP | 更新时间 |
 
 ### 8. 小说表 (t_novel)
 
@@ -238,14 +246,23 @@ RAG (Retrieval-Augmented Generation) 是一种结合检索和生成的 AI 技术
 
 ### 9. 小说设定表 (t_novel_setting)
 
+小说设定是针对单个小说的专属设定，每个小说一条记录。
+
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
 | id | BIGSERIAL | 设定ID |
-| novel_id | BIGINT | 小说ID（一对一） |
-| world_background_summary | VARCHAR(500) | 世界观摘要 |
-| world_background_path | VARCHAR(500) | 世界观路径（RustFS） |
-| power_system_path | VARCHAR(500) | 力量体系路径 |
-| story_timeline_path | VARCHAR(500) | 时间线路径 |
+| novel_id | BIGINT | 小说ID（唯一） |
+| name | VARCHAR(100) | 设定名称（如"xxx的世界观设定"） |
+| description | TEXT | 设定描述 |
+| content_summary | VARCHAR(500) | 内容摘要 |
+| content_path | VARCHAR(500) | 内容文件路径（RustFS） |
+| content_hash | VARCHAR(64) | 内容哈希（用于变更检测） |
+| content_size | BIGINT | 内容大小（字节） |
+| **vector_status** | **SMALLINT** | **向量化状态：0-未处理，1-处理中，2-已完成，3-失败** |
+| **vector_chunk_count** | **INT** | **向量块数量** |
+| **last_vector_time** | **TIMESTAMP** | **最后向量化时间** |
+| created_at | TIMESTAMP | 创建时间 |
+| updated_at | TIMESTAMP | 更新时间 |
 
 ### 10. 小说大纲表 (t_novel_outline)
 
@@ -326,9 +343,9 @@ RAG (Retrieval-Augmented Generation) 是一种结合检索和生成的 AI 技术
 | novel_id | BIGINT | 小说ID（隔离不同小说） |
 | user_id | BIGINT | 用户ID |
 | **来源信息** | | |
-| source_type | VARCHAR(50) | 来源类型：CHAPTER/OUTLINE/CHARACTER/SETTING |
+| source_type | VARCHAR(50) | 来源类型：CHAPTER/OUTLINE/CHARACTER/NOVEL_SETTING/GENERAL_SETTING |
 | source_id | BIGINT | 来源ID |
-| source_field | VARCHAR(50) | 来源字段 |
+| source_field | VARCHAR(50) | 来源字段（如 content/personality/background） |
 | **分块信息** | | |
 | chunk_index | INT | 块序号 |
 | chunk_text | TEXT | 原始文本块 |
@@ -391,15 +408,19 @@ SELECT * FROM search_similar_chunks_global(
 ### 写入流程（向量化）
 
 ```
-1. 创建/更新章节
+1. 创建/更新内容（章节/设定/人物等）
    │
    ▼
-2. 保存正文到 RustFS
-   /novel-agent/{novel_id}/chapters/{chapter_id}.txt
+2. 保存内容到 RustFS
+   章节：/novel-agent/{novel_id}/chapters/{chapter_id}.txt
+   小说设定：/novel-agent/{novel_id}/settings/novel_setting.txt
+   通用设定：/novel-agent/users/{user_id}/settings/{setting_id}.txt
    │
    ▼
-3. 更新章节表状态
-   UPDATE t_chapter SET vector_status = 1 WHERE id = ?  -- 处理中
+3. 更新状态为处理中
+   UPDATE t_chapter SET vector_status = 1 WHERE id = ?
+   UPDATE t_novel_setting SET vector_status = 1 WHERE id = ?
+   UPDATE t_general_setting SET vector_status = 1 WHERE id = ?
    │
    ▼
 4. 异步任务：文本分块
@@ -414,11 +435,13 @@ SELECT * FROM search_similar_chunks_global(
    │
    ▼
 6. 存入向量表
-   INSERT INTO t_vector_chunk (novel_id, source_type, source_id, chunk_text, embedding, ...)
+   INSERT INTO t_vector_chunk (novel_id, user_id, source_type, source_id, chunk_text, embedding, ...)
    │
    ▼
-7. 更新状态
-   UPDATE t_chapter SET vector_status = 2, vector_chunk_count = ? WHERE id = ?  -- 已完成
+7. 更新状态为已完成
+   UPDATE t_chapter SET vector_status = 2, vector_chunk_count = ? WHERE id = ?
+   UPDATE t_novel_setting SET vector_status = 2, vector_chunk_count = ?, last_vector_time = NOW() WHERE id = ?
+   UPDATE t_general_setting SET vector_status = 2, vector_chunk_count = ?, last_vector_time = NOW() WHERE id = ?
    UPDATE t_novel SET vector_chunk_count = ?, last_vector_time = NOW() WHERE id = ?
 ```
 
@@ -426,7 +449,7 @@ SELECT * FROM search_similar_chunks_global(
 
 ```
 1. 用户输入查询
-   "张三和李四是什么关系？"
+   "张三和李四是什么关系？" 或 "这个世界的修炼体系是怎样的？"
    │
    ▼
 2. 查询向量化
@@ -438,6 +461,13 @@ SELECT * FROM search_similar_chunks_global(
        novel_id,
        embedding,
        p_source_type := 'CHARACTER',  -- 优先搜索人物相关
+       p_top_k := 5
+   )
+   -- 或搜索设定内容
+   SELECT * FROM search_similar_chunks(
+       novel_id,
+       embedding,
+       p_source_type := 'NOVEL_SETTING',  -- 搜索小说设定
        p_top_k := 5
    )
    │
@@ -480,7 +510,8 @@ SELECT * FROM search_similar_chunks_global(
 | **章节正文** | 按段落分块 | 每个段落一个块，过长则按句子切分 |
 | **大纲内容** | 按节点分块 | 每个大纲节点一个块 |
 | **人物描述** | 按属性分块 | 性格、背景、能力各一个块 |
-| **设定内容** | 按主题分块 | 世界观、力量体系各一个块 |
+| **小说设定** | 按主题分块 | 世界观、力量体系、时间线等按章节分块 |
+| **通用设定** | 按主题分块 | 可复用设定按主题分块 |
 
 ### 分块示例
 

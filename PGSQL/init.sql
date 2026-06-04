@@ -2,7 +2,8 @@
 -- NovelAgent 数据库初始化脚本
 -- 数据库类型: PostgreSQL + pgvector
 -- 创建时间: 2026-05-30
--- 版本: 5.0 (支持 RAG 向量检索)
+-- 更新时间: 2026-06-02
+-- 版本: 5.1 (支持设定文件向量化)
 -- 说明: 不使用外键，数据库操作由 MyBatis Plus 负责
 -- ============================================
 
@@ -222,12 +223,19 @@ CREATE TABLE t_general_setting (
     content_path VARCHAR(500),                    -- 内容文件路径（RustFS）
     content_hash VARCHAR(64),                     -- 内容哈希（用于去重和变更检测）
     content_size BIGINT DEFAULT 0,                -- 内容大小（字节）
+    -- RAG 向量化相关
+    vector_status SMALLINT DEFAULT 0,             -- 向量化状态：0-未处理，1-处理中，2-已完成，3-失败
+    vector_chunk_count INT DEFAULT 0,             -- 向量块数量
+    last_vector_time TIMESTAMP,                   -- 最后向量化时间
+    status SMALLINT DEFAULT 1,                    -- 状态：1-启用，0-禁用
     extra JSONB DEFAULT '{}',                     -- 扩展字段
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 COMMENT ON TABLE t_general_setting IS '通用设定表 - 内容存储在RustFS，可被多篇小说共享';
+COMMENT ON COLUMN t_general_setting.vector_status IS '向量化状态：0-未处理，1-处理中，2-已完成，3-失败';
+COMMENT ON COLUMN t_general_setting.vector_chunk_count IS '向量块数量';
 
 -- 8. 小说表
 -- 题材通过关联表 t_novel_genre 管理（多对多）
@@ -255,25 +263,29 @@ COMMENT ON COLUMN t_novel.title_vector IS '标题全文搜索向量（由触发�
 COMMENT ON COLUMN t_novel.vector_chunk_count IS '向量块数量（RAG统计）';
 
 -- 9. 小说设定表
--- 一篇小说可以有多个设定（如世界观设定、力量体系设定等）
--- 一个小说设定只能对应一篇小说
+-- 每个小说一条设定记录，包含世界观、力量体系、时间线等内容
+-- 内容统一存储在 RustFS，数据库只保存元数据和路径
 CREATE TABLE t_novel_setting (
     id BIGSERIAL PRIMARY KEY,
-    novel_id BIGINT NOT NULL,                     -- 所属小说ID（逻辑引用 t_novel.id）
-    setting_name VARCHAR(100) NOT NULL,           -- 设定名称（如"世界观设定"、"力量体系"）
-    world_background_summary VARCHAR(500),        -- 世界观背景摘要
-    world_background_path VARCHAR(500),           -- 世界观背景文件路径（RustFS）
-    power_system_path VARCHAR(500),               -- 力量体系文件路径（RustFS）
-    story_timeline_path VARCHAR(500),             -- 故事时间线文件路径（RustFS）
-    other_settings_path VARCHAR(500),             -- 其他设定文件路径（RustFS）
-    content_hash VARCHAR(64),                     -- 内容哈希
+    novel_id BIGINT NOT NULL UNIQUE,              -- 所属小说ID（唯一，一对一关系）
+    name VARCHAR(100) NOT NULL,                   -- 设定名称（如"xxx的世界观设定"）
+    description TEXT,                             -- 设定描述
+    content_summary VARCHAR(500),                 -- 内容摘要
+    content_path VARCHAR(500),                    -- 内容文件路径（RustFS）
+    content_hash VARCHAR(64),                     -- 内容哈希（用于变更检测）
     content_size BIGINT DEFAULT 0,                -- 内容大小（字节）
+    -- RAG 向量化相关
+    vector_status SMALLINT DEFAULT 0,             -- 向量化状态：0-未处理，1-处理中，2-已完成，3-失败
+    vector_chunk_count INT DEFAULT 0,             -- 向量块数量
+    last_vector_time TIMESTAMP,                   -- 最后向量化时间
     extra JSONB DEFAULT '{}',                     -- 扩展字段
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-COMMENT ON TABLE t_novel_setting IS '小说设定表 - 一篇小说可有多个设定';
+COMMENT ON TABLE t_novel_setting IS '小说设定表 - 每个小说一条设定记录';
+COMMENT ON COLUMN t_novel_setting.vector_status IS '向量化状态：0-未处理，1-处理中，2-已完成，3-失败';
+COMMENT ON COLUMN t_novel_setting.vector_chunk_count IS '向量块数量';
 
 -- 10. 小说大纲表
 CREATE TABLE t_novel_outline (
@@ -420,7 +432,7 @@ CREATE TABLE t_vector_chunk (
     user_id BIGINT NOT NULL,                      -- 用户ID（逻辑引用 t_user.id）
 
     -- 来源信息
-    source_type VARCHAR(50) NOT NULL,             -- 来源类型：CHAPTER/OUTLINE/CHARACTER/SETTING
+    source_type VARCHAR(50) NOT NULL,             -- 来源类型：CHAPTER/OUTLINE/CHARACTER/NOVEL_SETTING/GENERAL_SETTING
     source_id BIGINT NOT NULL,                    -- 来源ID（章节ID、大纲ID等）
     source_field VARCHAR(50),                     -- 来源字段（content/description/personality等）
 
@@ -450,7 +462,7 @@ CREATE TABLE t_vector_chunk (
 );
 
 COMMENT ON TABLE t_vector_chunk IS '向量分块表 - RAG 检索核心';
-COMMENT ON COLUMN t_vector_chunk.source_type IS '来源类型：CHAPTER-章节, OUTLINE-大纲, CHARACTER-人物, SETTING-设定';
+COMMENT ON COLUMN t_vector_chunk.source_type IS '来源类型：CHAPTER-章节, OUTLINE-大纲, CHARACTER-人物, NOVEL_SETTING-小说设定, GENERAL_SETTING-通用设定';
 COMMENT ON COLUMN t_vector_chunk.source_id IS '来源ID';
 COMMENT ON COLUMN t_vector_chunk.source_field IS '来源字段';
 COMMENT ON COLUMN t_vector_chunk.chunk_index IS '块序号';
@@ -517,6 +529,15 @@ CREATE INDEX idx_novel_general_setting_setting_id ON t_novel_general_setting(gen
 -- 大纲表索引
 CREATE INDEX idx_outline_novel_id ON t_novel_outline(novel_id);
 CREATE INDEX idx_outline_parent_id ON t_novel_outline(parent_id);
+
+-- 小说设定表索引
+CREATE INDEX idx_novel_setting_novel_id ON t_novel_setting(novel_id);
+CREATE INDEX idx_novel_setting_vector_status ON t_novel_setting(vector_status);
+
+-- 通用设定表索引
+CREATE INDEX idx_general_setting_user_id ON t_general_setting(user_id);
+CREATE INDEX idx_general_setting_vector_status ON t_general_setting(vector_status);
+CREATE INDEX idx_general_setting_status ON t_general_setting(status);
 
 -- 章节表索引
 CREATE INDEX idx_chapter_novel_id ON t_chapter(novel_id);

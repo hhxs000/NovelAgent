@@ -68,6 +68,8 @@ spring:
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
   type-aliases-package: com.hhxs.novelagent.entity
+  # 枚举类型处理器包（自动为所有 BaseEnum 实现类匹配类型转换）
+  type-handlers-package: com.hhxs.novelagent.common.handler
   configuration:
     map-underscore-to-camel-case: true
     # 开发环境使用 SLF4J 日志

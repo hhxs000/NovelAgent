@@ -83,6 +83,18 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * RAG 对话相关业务异常
+     *
+     * @param e RAG 对话异常
+     * @return 错误响应（状态码由异常子类的 getHttpStatus() 决定）
+     */
+    @ExceptionHandler(RAGChatException.class)
+    public Result<Void> handleRAGChatException(RAGChatException e) {
+        log.warn("RAG对话异常: type={}, message={}", e.getClass().getSimpleName(), e.getMessage());
+        return Result.error(e.getHttpStatus(), e.getMessage());
+    }
+
+    /**
      * 其他异常
      *
      * @param e 异常

@@ -1,7 +1,7 @@
 package com.hhxs.novelagent.modules.document.listener;
 
 import com.hhxs.novelagent.common.AbstractStreamConsumer;
-import com.hhxs.novelagent.common.RedisService;
+import com.hhxs.novelagent.common.utils.RedisService;
 import com.hhxs.novelagent.common.entity.enums.DocumentType;
 import com.hhxs.novelagent.modules.document.service.IDocumentService;
 import jakarta.annotation.PostConstruct;

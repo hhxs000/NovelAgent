@@ -1,7 +1,7 @@
 package com.hhxs.novelagent.modules.document.listener;
 
 import com.hhxs.novelagent.common.AbstractStreamProducer;
-import com.hhxs.novelagent.common.RedisService;
+import com.hhxs.novelagent.common.utils.RedisService;
 import com.hhxs.novelagent.common.entity.enums.DocumentType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

@@ -1,5 +1,6 @@
 package com.hhxs.novelagent.common;
 
+import com.hhxs.novelagent.common.utils.RedisService;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.PendingEntry;
 import org.redisson.api.PendingResult;

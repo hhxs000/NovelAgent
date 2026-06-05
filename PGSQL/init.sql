@@ -2,8 +2,8 @@
 -- NovelAgent 数据库初始化脚本
 -- 数据库类型: PostgreSQL + pgvector
 -- 创建时间: 2026-05-30
--- 更新时间: 2026-06-02
--- 版本: 5.1 (支持设定文件向量化)
+-- 更新时间: 2026-06-05
+-- 版本: 6.0 (新增 RAG 对话会话/消息/关联表)
 -- 说明: 不使用外键，数据库操作由 MyBatis Plus 负责
 -- ============================================
 
@@ -13,6 +13,14 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- ============================================
 -- 删除已存在的表（按依赖关系倒序删除）
 -- ============================================
+
+-- RAG 对话映射表（依赖 t_chat_session, t_chapter, t_general_setting）
+DROP TABLE IF EXISTS t_chat_session_chapter CASCADE;
+DROP TABLE IF EXISTS t_chat_session_setting CASCADE;
+-- RAG 对话消息表（依赖 t_chat_session）
+DROP TABLE IF EXISTS t_chat_message CASCADE;
+-- RAG 对话会话表
+DROP TABLE IF EXISTS t_chat_session CASCADE;
 
 -- 关联表
 DROP TABLE IF EXISTS t_novel_genre CASCADE;
@@ -483,6 +491,122 @@ CREATE TABLE t_file_cleanup_queue (
 );
 
 COMMENT ON TABLE t_file_cleanup_queue IS '文件清理队列';
+
+-- ============================================
+-- RAG 对话功能表（v6 新增）
+-- ============================================
+
+-- 18. 对话会话表
+CREATE TABLE t_chat_session (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,                      -- 用户ID（逻辑引用 t_user.id）
+    novel_id BIGINT,                              -- 关联小说ID（逻辑引用 t_novel.id），限定知识库范围
+    title VARCHAR(200) NOT NULL,                  -- 会话标题（默认取首个用户问题前20字）
+    status SMALLINT DEFAULT 0,                    -- 0-正常，1-已删除
+    message_count INT DEFAULT 0,                  -- 消息总数
+    create_time TIMESTAMP NOT NULL,
+    update_time TIMESTAMP NOT NULL
+);
+
+COMMENT ON TABLE t_chat_session IS 'RAG 对话会话表';
+COMMENT ON COLUMN t_chat_session.novel_id IS '关联小说ID，限定知识库范围';
+COMMENT ON COLUMN t_chat_session.status IS '会话状态：0-正常，1-已删除';
+
+-- 会话表索引
+CREATE INDEX idx_t_chat_session_user_id ON t_chat_session(user_id);
+CREATE INDEX idx_t_chat_session_novel_id ON t_chat_session(novel_id);
+CREATE INDEX idx_t_chat_session_status ON t_chat_session(status);
+
+-- 会话表 update_time 自动更新触发器
+CREATE TRIGGER trig_t_chat_session_update
+BEFORE UPDATE ON t_chat_session
+FOR EACH ROW EXECUTE FUNCTION update_timestamp();
+
+-- 19. 对话消息表
+CREATE TABLE t_chat_message (
+    id BIGSERIAL PRIMARY KEY,
+    session_id BIGINT NOT NULL,                   -- 所属会话ID
+    role VARCHAR(20) NOT NULL,                    -- user / assistant
+    content TEXT,                                 -- 消息内容（占位时为 null）
+    rewritten_query TEXT,                         -- 改写后的问题（仅 user 消息）
+    query_length VARCHAR(10),                     -- SHORT / MEDIUM / LONG（仅 user 消息）
+    sources JSONB,                                -- 引用来源JSON数组（仅 assistant 消息）
+    retrieval_stage SMALLINT,                     -- 检索阶段：1-首轮成功，2-扩召回成功
+    token_count INT,                              -- Token 消耗（仅 assistant 消息）
+    status SMALLINT DEFAULT 0,                    -- 0-占位，1-生成中，2-已完成，3-失败
+    error_message TEXT,                           -- 失败原因
+    create_time TIMESTAMP NOT NULL,
+    -- 外键：删除会话时级联删除所有消息
+    CONSTRAINT fk_chat_message_session FOREIGN KEY (session_id)
+        REFERENCES t_chat_session(id) ON DELETE CASCADE
+);
+
+COMMENT ON TABLE t_chat_message IS 'RAG 对话消息表';
+COMMENT ON COLUMN t_chat_message.sources IS '引用来源JSON数组：[{docId, docName, docType, chunkId, chunkText, score}]';
+COMMENT ON COLUMN t_chat_message.retrieval_stage IS '检索阶段：1-首轮成功，2-扩召回成功';
+COMMENT ON COLUMN t_chat_message.status IS '消息状态：0-占位，1-生成中，2-已完成，3-失败';
+
+-- 消息表索引
+CREATE INDEX idx_t_chat_message_session_id ON t_chat_message(session_id);
+CREATE INDEX idx_t_chat_message_role ON t_chat_message(role);
+CREATE INDEX idx_t_chat_message_status ON t_chat_message(status);
+CREATE INDEX idx_t_chat_message_sources ON t_chat_message USING GIN(sources);
+
+-- 消息删除时自动减少会话的 message_count
+CREATE OR REPLACE FUNCTION sub_msg_count() RETURNS TRIGGER AS $$
+BEGIN
+    UPDATE t_chat_session SET message_count = message_count - 1, update_time = now()
+    WHERE id = OLD.session_id;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trig_msg_del
+AFTER DELETE ON t_chat_message
+FOR EACH ROW EXECUTE FUNCTION sub_msg_count();
+
+-- 20. 会话-章节关联表（多对多）
+CREATE TABLE t_chat_session_chapter (
+    id BIGSERIAL PRIMARY KEY,
+    session_id BIGINT NOT NULL,                   -- 会话ID
+    chapter_id BIGINT NOT NULL,                   -- 章节ID
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    -- 外键：两侧删除均自动清除映射行；会话不会被章节删除级联删除
+    CONSTRAINT fk_csc_session FOREIGN KEY (session_id)
+        REFERENCES t_chat_session(id) ON DELETE CASCADE,
+    CONSTRAINT fk_csc_chapter FOREIGN KEY (chapter_id)
+        REFERENCES t_chapter(id) ON DELETE CASCADE,
+    -- 唯一约束：同一会话-章节对只记录一次
+    CONSTRAINT uk_session_chapter UNIQUE (session_id, chapter_id)
+);
+
+COMMENT ON TABLE t_chat_session_chapter IS '会话-章节关联表（多对多）';
+COMMENT ON COLUMN t_chat_session_chapter.session_id IS '会话ID，删除会话时级联删除映射行';
+COMMENT ON COLUMN t_chat_session_chapter.chapter_id IS '章节ID，删除章节时级联删除映射行，不删除会话';
+
+CREATE INDEX idx_csc_session_id ON t_chat_session_chapter(session_id);
+CREATE INDEX idx_csc_chapter_id ON t_chat_session_chapter(chapter_id);
+
+-- 21. 会话-设定关联表（多对多）
+CREATE TABLE t_chat_session_setting (
+    id BIGSERIAL PRIMARY KEY,
+    session_id BIGINT NOT NULL,                   -- 会话ID
+    setting_id BIGINT NOT NULL,                   -- 设定ID（指向 t_general_setting）
+    create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    -- 外键：两侧删除均自动清除映射行；会话不会被设定删除级联删除
+    CONSTRAINT fk_css_session FOREIGN KEY (session_id)
+        REFERENCES t_chat_session(id) ON DELETE CASCADE,
+    CONSTRAINT fk_css_setting FOREIGN KEY (setting_id)
+        REFERENCES t_general_setting(id) ON DELETE CASCADE,
+    -- 唯一约束：同一会话-设定对只记录一次
+    CONSTRAINT uk_session_setting UNIQUE (session_id, setting_id)
+);
+
+COMMENT ON TABLE t_chat_session_setting IS '会话-设定关联表（多对多）';
+COMMENT ON COLUMN t_chat_session_setting.setting_id IS '设定ID（指向 t_general_setting），删除设定时级联删除映射行，不删除会话';
+
+CREATE INDEX idx_css_session_id ON t_chat_session_setting(session_id);
+CREATE INDEX idx_css_setting_id ON t_chat_session_setting(setting_id);
 
 -- ============================================
 -- 索引区域

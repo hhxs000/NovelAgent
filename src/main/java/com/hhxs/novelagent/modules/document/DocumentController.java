@@ -48,11 +48,13 @@ public class DocumentController {
 
         Long userId = StpUtil.getLoginIdAsLong();
 
-        DocumentUploadDTO dto = new DocumentUploadDTO();
-        dto.setDocType(DocumentType.of(docType));
-        dto.setNovelId(novelId);
-        dto.setDocName(docName);
-        dto.setDescription(description);
+        // 使用 record 构造器构建 DTO
+        DocumentUploadDTO dto = new DocumentUploadDTO(
+                DocumentType.of(docType),
+                novelId,
+                docName,
+                description
+        );
 
         return documentService.uploadDocument(userId, file, dto);
     }

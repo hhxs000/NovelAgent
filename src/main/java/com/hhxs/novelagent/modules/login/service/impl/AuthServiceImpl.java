@@ -7,6 +7,7 @@ import com.hhxs.novelagent.common.constants.Result;
 import com.hhxs.novelagent.modules.login.entity.dto.LoginDTO;
 import com.hhxs.novelagent.modules.login.entity.dto.RegisterDTO;
 import com.hhxs.novelagent.modules.login.entity.po.TUser;
+import com.hhxs.novelagent.modules.login.converter.AuthConverter;
 import com.hhxs.novelagent.modules.login.entity.vo.LoginVO;
 import com.hhxs.novelagent.modules.login.entity.vo.UserVO;
 import com.hhxs.novelagent.modules.login.mapper.TUserMapper;
@@ -30,6 +31,7 @@ public class AuthServiceImpl implements IAuthService {
     private final TUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final LoginAttemptService loginAttemptService;
+    private final AuthConverter authConverter;
 
     @Override
     public Result<LoginVO> login(LoginDTO dto, String clientIp) {
@@ -42,7 +44,7 @@ public class AuthServiceImpl implements IAuthService {
         // 2. 根据用户名查询用户
         TUser user = userMapper.selectOne(
                 new LambdaQueryWrapper<TUser>()
-                        .eq(TUser::getUsername, dto.getUsername())
+                        .eq(TUser::getUsername, dto.username())
         );
 
         // 3. 用户不存在（使用相同的错误消息，防止用户枚举攻击）
@@ -52,7 +54,7 @@ public class AuthServiceImpl implements IAuthService {
         }
 
         // 4. 密码校验（BCrypt）
-        if (!passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
+        if (!passwordEncoder.matches(dto.password(), user.getPassword())) {
             loginAttemptService.loginFailed(clientIp);
             return Result.error("用户名或密码错误");
         }
@@ -66,7 +68,7 @@ public class AuthServiceImpl implements IAuthService {
         loginAttemptService.loginSucceeded(clientIp);
 
         // 7. 获取设备标识（默认 web）
-        String device = dto.getDevice() != null ? dto.getDevice() : "web";
+        String device = dto.device() != null ? dto.device() : "web";
 
         // 8. Sa-Token 登录（同端互斥登录）
         // 当 is-concurrent=false 且 is-share=false 时：
@@ -79,9 +81,7 @@ public class AuthServiceImpl implements IAuthService {
                 user.getId(), user.getUsername(), device, clientIp, StpUtil.getTokenValue());
 
         // 10. 返回 Token 信息
-        LoginVO loginVO = new LoginVO();
-        loginVO.setToken(StpUtil.getTokenValue());
-        loginVO.setTokenExpire(StpUtil.getTokenTimeout());
+        LoginVO loginVO = new LoginVO(StpUtil.getTokenValue(), StpUtil.getTokenTimeout());
 
         return Result.success(loginVO);
     }
@@ -105,13 +105,8 @@ public class AuthServiceImpl implements IAuthService {
             return Result.error("用户不存在");
         }
 
-        // 3. 转换为 VO（不返回敏感信息）
-        UserVO userVO = new UserVO();
-        userVO.setId(user.getId());
-        userVO.setUsername(user.getUsername());
-        userVO.setNickname(user.getNickname());
-        userVO.setAvatar(user.getAvatar());
-        userVO.setEmail(user.getEmail());
+        // 3. 转换为 VO（不返回敏感信息，通过 MapStruct 映射）
+        UserVO userVO = authConverter.toUserVO(user);
 
         return Result.success(userVO);
     }
@@ -121,7 +116,7 @@ public class AuthServiceImpl implements IAuthService {
         // 1. 检查用户名是否已存在
         Long count = userMapper.selectCount(
                 new LambdaQueryWrapper<TUser>()
-                        .eq(TUser::getUsername, dto.getUsername())
+                        .eq(TUser::getUsername, dto.username())
         );
         if (count > 0) {
             return Result.error("用户名已存在");
@@ -129,17 +124,17 @@ public class AuthServiceImpl implements IAuthService {
 
         // 2. 创建用户（BCrypt 加密）
         TUser user = new TUser();
-        user.setUsername(dto.getUsername());
-        user.setPassword(passwordEncoder.encode(dto.getPassword()));
-        user.setEmail(dto.getEmail());
-        user.setNickname(dto.getNickname() != null ? dto.getNickname() : dto.getUsername());
+        user.setUsername(dto.username());
+        user.setPassword(passwordEncoder.encode(dto.password()));
+        user.setEmail(dto.email());
+        user.setNickname(dto.nickname() != null ? dto.nickname() : dto.username());
         user.setStatus(1);
         user.setCreateTime(LocalDateTime.now());
         user.setUpdateTime(LocalDateTime.now());
 
         userMapper.insert(user);
 
-        log.info("用户注册成功: username={}", dto.getUsername());
+        log.info("用户注册成功: username={}", dto.username());
 
         return Result.success();
     }

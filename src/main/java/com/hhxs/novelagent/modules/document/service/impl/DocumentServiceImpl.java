@@ -4,12 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.hhxs.novelagent.common.utils.FileUtil;
 import com.hhxs.novelagent.common.constants.Result;
 import com.hhxs.novelagent.common.entity.enums.*;
+import com.hhxs.novelagent.common.entity.vo.VectorStatusVO;
+import com.hhxs.novelagent.common.exception.DocumentException;
+import com.hhxs.novelagent.modules.document.converter.DocumentConverter;
 import com.hhxs.novelagent.modules.document.entity.dto.DocumentUploadDTO;
 import com.hhxs.novelagent.modules.document.entity.po.TChapter;
 import com.hhxs.novelagent.modules.document.entity.po.TGeneralSetting;
 import com.hhxs.novelagent.modules.document.entity.vo.DocumentVO;
-import com.hhxs.novelagent.common.entity.vo.VectorStatusVO;
-import com.hhxs.novelagent.common.exception.DocumentException;
 import com.hhxs.novelagent.modules.document.listener.VectorStreamProducer;
 import com.hhxs.novelagent.modules.document.mapper.TChapterMapper;
 import com.hhxs.novelagent.modules.document.mapper.TGeneralSettingMapper;
@@ -61,6 +62,7 @@ public class DocumentServiceImpl implements IDocumentService {
     private final DocumentTransactionService transactionService;
     private final RustFsStorageService rustFsStorageService;
     private final VectorStreamProducer vectorStreamProducer;
+    private final DocumentConverter documentConverter;
 
     /** Spring AI VectorStore（PgVectorStore），统一负责向量化 + RAG 存储 */
     private final VectorStore vectorStore;
@@ -74,10 +76,10 @@ public class DocumentServiceImpl implements IDocumentService {
         validationService.validateFile(file);
 
         log.info("开始上传文档: userId={}, fileName={}, docType={}",
-                userId, file.getOriginalFilename(), dto.getDocType());
+                userId, file.getOriginalFilename(), dto.docType());
 
         // 2. 根据文档类型路由到对应处理路径
-        DocumentType docType = dto.getDocType();
+        DocumentType docType = dto.docType();
         try {
             switch (docType) {
                 case CHAPTER -> uploadChapter(userId, file, dto);
@@ -134,7 +136,7 @@ public class DocumentServiceImpl implements IDocumentService {
             Long docId = saveSettingMetadata(userId, file, dto, parseResult, contentHash, contentKey, filename);
 
             // 发送向量化任务（消息带 docType）
-            vectorStreamProducer.sendVectorizationTask(docId, dto.getDocType(), userId, contentKey);
+            vectorStreamProducer.sendVectorizationTask(docId, dto.docType(), userId, contentKey);
 
             log.info("设定文档上传成功: docId={}, contentKey={}", docId, contentKey);
 
@@ -153,9 +155,9 @@ public class DocumentServiceImpl implements IDocumentService {
                                      String contentHash, String contentKey, String filename) {
         TGeneralSetting setting = new TGeneralSetting();
         setting.setUserId(userId);
-        setting.setName(dto.getDocName() != null ? dto.getDocName()
+        setting.setName(dto.docName() != null ? dto.docName()
                 : FileUtil.getFileNameWithoutExtension(filename));
-        setting.setDescription(dto.getDescription());
+        setting.setDescription(dto.description());
         setting.setContentSummary(parseResult.getContentSummary());
         setting.setContentHash(contentHash);
         setting.setContentSize(file.getSize());
@@ -191,7 +193,7 @@ public class DocumentServiceImpl implements IDocumentService {
             throws IOException {
 
         // 章节必须提供 novelId
-        Long novelId = dto.getNovelId();
+        Long novelId = dto.novelId();
         if (novelId == null) {
             throw new DocumentException("章节类型必须指定所属小说ID（novelId）");
         }
@@ -225,7 +227,7 @@ public class DocumentServiceImpl implements IDocumentService {
             Long chapterId = saveChapterMetadata(novelId, file, dto, parseResult, contentHash, contentKey, filename);
 
             // 发送向量化任务（消息带 docType=CHAPTER）
-            vectorStreamProducer.sendVectorizationTask(chapterId, dto.getDocType(), userId, contentKey);
+            vectorStreamProducer.sendVectorizationTask(chapterId, dto.docType(), userId, contentKey);
 
             log.info("章节文档上传成功: chapterId={}, contentKey={}", chapterId, contentKey);
 
@@ -244,7 +246,7 @@ public class DocumentServiceImpl implements IDocumentService {
                                      String contentHash, String contentKey, String filename) {
         TChapter chapter = new TChapter();
         chapter.setNovelId(novelId);
-        chapter.setTitle(dto.getDocName() != null ? dto.getDocName()
+        chapter.setTitle(dto.docName() != null ? dto.docName()
                 : FileUtil.getFileNameWithoutExtension(filename));
         chapter.setContentSummary(parseResult.getContentSummary());
         chapter.setContentHash(contentHash);
@@ -281,7 +283,7 @@ public class DocumentServiceImpl implements IDocumentService {
                         .orderByDesc(TGeneralSetting::getCreateTime));
 
         List<DocumentVO> voList = settings.stream()
-                .map(this::convertSettingToVO)
+                .map(documentConverter::toDocumentVO)
                 .collect(Collectors.toList());
 
         return Result.success(voList);
@@ -292,7 +294,7 @@ public class DocumentServiceImpl implements IDocumentService {
         // 先查设定表
         TGeneralSetting setting = generalSettingMapper.selectById(docId);
         if (setting != null && setting.getUserId().equals(userId)) {
-            return Result.success(convertSettingToVO(setting));
+            return Result.success(documentConverter.toDocumentVO(setting));
         }
 
         // 再查章节表
@@ -300,7 +302,7 @@ public class DocumentServiceImpl implements IDocumentService {
         if (chapter != null) {
             // 需要校验小说归属
             validationService.validateNovelOwnership(chapter.getNovelId(), userId);
-            return Result.success(convertChapterToVO(chapter));
+            return Result.success(documentConverter.toDocumentVO(chapter));
         }
 
         return Result.error("文档不存在");
@@ -308,30 +310,17 @@ public class DocumentServiceImpl implements IDocumentService {
 
     @Override
     public Result<VectorStatusVO> getVectorStatus(Long docId, Long userId) {
-        VectorStatusVO vo = new VectorStatusVO();
-
         // 先查设定表
         TGeneralSetting setting = generalSettingMapper.selectById(docId);
         if (setting != null && setting.getUserId().equals(userId)) {
-            vo.setSettingId(setting.getId());
-            vo.setVectorStatus(setting.getVectorStatus().getValue());
-            vo.setVectorStatusDesc(setting.getVectorStatus().getDesc());
-            vo.setVectorChunkCount(setting.getVectorChunkCount());
-            vo.setLastVectorTime(setting.getLastVectorTime());
-            return Result.success(vo);
+            return Result.success(documentConverter.toVectorStatusVO(setting));
         }
 
         // 再查章节表
         TChapter chapter = chapterMapper.selectById(docId);
         if (chapter != null) {
             validationService.validateNovelOwnership(chapter.getNovelId(), userId);
-            vo.setSettingId(chapter.getId());
-            vo.setVectorStatus(chapter.getVectorStatus().getValue());
-            vo.setVectorStatusDesc(chapter.getVectorStatus().getDesc());
-            vo.setVectorChunkCount(chapter.getVectorChunkCount() != null
-                    ? chapter.getVectorChunkCount().longValue() : 0L);
-            vo.setLastVectorTime(chapter.getLastVectorTime());
-            return Result.success(vo);
+            return Result.success(documentConverter.toVectorStatusVO(chapter));
         }
 
         return Result.error("文档不存在");
@@ -557,40 +546,4 @@ public class DocumentServiceImpl implements IDocumentService {
         }
     }
 
-    /**
-     * 设定文档 → VO
-     */
-    private DocumentVO convertSettingToVO(TGeneralSetting setting) {
-        DocumentVO vo = new DocumentVO();
-        vo.setDocId(setting.getId());
-        vo.setDocType(DocumentType.SETTING.getValue());
-        vo.setDocName(setting.getName());
-        vo.setDescription(setting.getDescription());
-        vo.setContentSummary(setting.getContentSummary());
-        vo.setContentSize(setting.getContentSize());
-        vo.setVectorStatus(setting.getVectorStatus() != null ? setting.getVectorStatus().getValue() : 0);
-        vo.setVectorChunkCount(setting.getVectorChunkCount());
-        vo.setLastVectorTime(setting.getLastVectorTime());
-        vo.setCreateTime(setting.getCreateTime());
-        return vo;
-    }
-
-    /**
-     * 章节文档 → VO
-     */
-    private DocumentVO convertChapterToVO(TChapter chapter) {
-        DocumentVO vo = new DocumentVO();
-        vo.setDocId(chapter.getId());
-        vo.setDocType(DocumentType.CHAPTER.getValue());
-        vo.setNovelId(chapter.getNovelId());
-        vo.setDocName(chapter.getTitle());
-        vo.setContentSummary(chapter.getContentSummary());
-        vo.setContentSize(chapter.getContentSize());
-        vo.setVectorStatus(chapter.getVectorStatus() != null ? chapter.getVectorStatus().getValue() : 0);
-        vo.setVectorChunkCount(chapter.getVectorChunkCount() != null
-                ? chapter.getVectorChunkCount().longValue() : 0L);
-        vo.setLastVectorTime(chapter.getLastVectorTime());
-        vo.setCreateTime(chapter.getCreateTime());
-        return vo;
-    }
 }
